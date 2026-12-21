@@ -53,7 +53,7 @@ function banner(html) {
 }
 
 // ---------- worker ----------
-const worker = new Worker(new URL('./worker.js?v=5', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=6', import.meta.url), { type: 'module' });
 worker.onmessage = (e) => onWorker(e.data);
 worker.onerror = (e) => modelError(e.message || 'The model could not start in this browser.');
 
