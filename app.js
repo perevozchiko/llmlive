@@ -53,7 +53,7 @@ function banner(html) {
 }
 
 // ---------- worker ----------
-const worker = new Worker(new URL('./worker.js?v=6', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=7', import.meta.url), { type: 'module' });
 worker.onmessage = (e) => onWorker(e.data);
 worker.onerror = (e) => modelError(e.message || 'The model could not start in this browser.');
 
@@ -168,6 +168,8 @@ function go(text) {
   banner('');
   history.replaceState(null, '', location.pathname + location.search);
   startRun({ fresh: true });
+  // On a phone the answer and the odds sit below the form: bring them into view.
+  if (matchMedia('(max-width:900px)').matches) $('outTitle').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // ---------- animation ----------
