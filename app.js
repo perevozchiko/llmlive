@@ -53,7 +53,7 @@ function banner(html) {
 }
 
 // ---------- worker ----------
-const worker = new Worker(new URL('./worker.js?v=8', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=9', import.meta.url), { type: 'module' });
 worker.onmessage = (e) => onWorker(e.data);
 worker.onerror = (e) => modelError(e.message || 'The model could not start in this browser.');
 
@@ -96,7 +96,7 @@ function onWorker(m) {
       S.live = true; S.loading = false;
       setModel('Live model ready · runs on your device', 'ready');
       $('go').disabled = false;
-      if (S.pending) { const p = S.pending; S.pending = null; banner(''); startRun(p); }
+      if (S.pending) { const p = S.pending; S.pending = null; if (!p.replay) banner(''); startRun(p); }
       else if (S.source === 'demo') banner('The live model is ready. Tap any word to rewrite the answer from there, or ask your own question.');
       break;
     case 'run':
@@ -135,7 +135,7 @@ function startRun(opts) {
     S.pending = opts;
     if (fresh) resetOutput();
     if (!S.loading) loadModel();
-    banner('Your run starts as soon as the live model has loaded. The first visit downloads it once, then it is cached.');
+    if (!opts.replay) banner('Your run starts as soon as the live model has loaded. The first visit downloads it once, then it is cached.');
     return;
   }
   S.tag++;
@@ -223,6 +223,8 @@ function commit(st) {
 function finished() {
   if (finished.tag === S.tag) return;
   finished.tag = S.tag;
+  const last = S.steps[S.steps.length - 1];
+  if (last?.replay) banner('That is the whole shared answer. Tap any word to see what else the model could have said there, and rewrite it from that point.');
   if (RECORD && S.source === 'live') showRecording();
 }
 
