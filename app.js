@@ -3,7 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const VOCAB = 49152;
 const SPEEDS = [{ name: 'slow', ms: 1400 }, { name: 'normal', ms: 650 }, { name: 'fast', ms: 220 }, { name: 'instant', ms: 0 }];
-const MAX_NEW = { ask: 160, complete: 60 };
+const MAX_NEW = { ask: 110, complete: 60 };
 const SAMPLES = {
   ask: ['Why is the sky blue?', 'Write a haiku about coffee', 'What is the capital of Australia?', 'Name a pet robot', 'Tell me a joke about programmers'],
   complete: ['The capital of France is', 'Once upon a time, a tiny robot', 'The best thing about Mondays is', 'My favorite programming language is'],
@@ -11,6 +11,7 @@ const SAMPLES = {
 const PLACEHOLDER = { ask: 'Ask anything…', complete: 'Start a sentence and let it finish…' };
 const params = new URLSearchParams(location.search);
 const RECORD = params.has('record');
+if (RECORD) MAX_NEW.ask = MAX_NEW.complete = +params.get('record') || 60;
 
 const S = {
   mode: 'ask',
@@ -52,7 +53,7 @@ function banner(html) {
 }
 
 // ---------- worker ----------
-const worker = new Worker(new URL('./worker.js?v=4', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=5', import.meta.url), { type: 'module' });
 worker.onmessage = (e) => onWorker(e.data);
 worker.onerror = (e) => modelError(e.message || 'The model could not start in this browser.');
 
@@ -461,27 +462,35 @@ async function playDemo() {
     if (!r.ok) return false;
     d = await r.json();
   } catch { return false; }
-  setMode(d.mode);
-  $('prompt').value = d.prompt;
-  S.prompt = d.prompt;
-  S.settings = { ...d.settings };
+  setMode(d.m);
+  $('prompt').value = d.q;
+  S.prompt = d.q;
+  S.settings = { ...d.st };
   syncKnobs();
   S.tag++;
   resetOutput();
-  if (d.promptTokens) renderPromptTokens(d.promptTokens, d.promptIds);
+  if (d.pt) { S.promptIds = d.pi; renderPromptTokens(d.pt, d.pi); }
   S.source = 'demo';
   S.genDone = true;
-  S.queue = d.steps.map((s) => ({ ...s, tag: S.tag }));
+  S.queue = unpackDemo(d).map((s) => ({ ...s, tag: S.tag }));
   if (!S.live) banner('A replay recorded from this same model is playing while the live model loads. Then you can ask your own questions.');
   animate();
   return true;
 }
 
 function showRecording() {
-  const data = {
-    mode: S.mode, prompt: S.prompt, settings: S.settings, promptTokens: S.promptTokens, promptIds: S.promptIds,
-    steps: S.steps.map((s) => ({ id: s.id, t: s.t, p: +s.p.toFixed(5), draw: s.draw == null ? null : +s.draw.toFixed(4), forced: false, keptMass: +s.keptMass.toFixed(5), nKept: s.nKept, cands: s.cands.map((c) => ({ id: c.id, t: c.t, p: +c.p.toFixed(5), k: c.k })) })),
-  };
+  // Compact trace for demo.json: cut at the last full stop, 3 significant digits.
+  let n = S.steps.length;
+  for (let i = S.steps.length - 1; i > 8; i--) if (/[.!?]\s*$/.test(S.steps[i].t)) { n = i + 1; break; }
+  const steps = S.steps.slice(0, n);
+  const r = (x) => +x.toPrecision(3);
+  const dict = {};
+  const s = steps.map((st) => {
+    dict[st.id] = st.t;
+    const c = st.cands.slice(0, 6).flatMap((x) => { dict[x.id] = x.t; return [x.id, r(x.p), x.k]; });
+    return [st.id, r(st.p), st.draw == null ? null : +st.draw.toFixed(3), r(st.keptMass), st.nKept, c];
+  });
+  const data = { m: S.mode, q: S.prompt, st: S.settings, pt: S.promptTokens, pi: S.promptIds, d: dict, s };
   const ta = document.createElement('textarea');
   ta.id = 'recording';
   ta.rows = 6;
@@ -489,6 +498,14 @@ function showRecording() {
   ta.value = JSON.stringify(data);
   $('banner').hidden = false;
   $('banner').replaceChildren(ta);
+}
+
+function unpackDemo(d) {
+  return d.s.map(([id, p, draw, keptMass, nKept, c]) => {
+    const cands = [];
+    for (let i = 0; i < c.length; i += 3) cands.push({ id: c[i], t: d.d[c[i]], p: c[i + 1], k: c[i + 2] });
+    return { id, t: d.d[id], p, draw, keptMass, nKept, cands, forced: false };
+  });
 }
 
 // ---------- controls ----------
@@ -606,6 +623,8 @@ if (shared) {
   resetOutput();
   banner('Someone shared this answer with you. It replays word by word once the model has loaded. Tap any word to see what else it could have said.');
   startRun({ fresh: true, forced: shared.ids, stopAfterForced: true, replay: true });
+} else if (RECORD) {
+  $('prompt').value = SAMPLES.ask[0];
 } else {
   playDemo().then((ok) => {
     if (!ok) { $('prompt').value = SAMPLES.ask[0]; }
