@@ -125,9 +125,10 @@ async function load() {
 
 function promptIds(mode, text) {
   if (mode === 'ask') {
-    return tokenizer.apply_chat_template([{ role: 'user', content: text }], {
-      add_generation_prompt: true, tokenize: true, return_tensor: false,
+    const rendered = tokenizer.apply_chat_template([{ role: 'user', content: text }], {
+      add_generation_prompt: true, tokenize: false,
     });
+    return tokenizer.encode(rendered, { add_special_tokens: false });
   }
   return tokenizer.encode(text, { add_special_tokens: false });
 }
@@ -136,6 +137,7 @@ function promptIds(mode, text) {
 async function run(msg, my) {
   const { mode, text, prefix = [], forced = [], settings, maxNew = 120, stopAfterForced = false, startStep = 0 } = msg;
   const pIds = Array.from(promptIds(mode, text), Number);
+  if (!pIds.length) throw new Error('Empty prompt');
   const ids = pIds.concat(prefix);
   post({ type: 'run', tag: msg.tag, promptLen: pIds.length, promptTokens: msg.withPrompt ? pIds.map(tokText) : undefined, promptIdList: msg.withPrompt ? pIds : undefined });
 
