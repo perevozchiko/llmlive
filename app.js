@@ -52,7 +52,7 @@ function banner(html) {
 }
 
 // ---------- worker ----------
-const worker = new Worker(new URL('./worker.js?v=3', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=4', import.meta.url), { type: 'module' });
 worker.onmessage = (e) => onWorker(e.data);
 worker.onerror = (e) => modelError(e.message || 'The model could not start in this browser.');
 
@@ -203,6 +203,7 @@ function commit(st) {
   const out = $('out');
   const caret = out.querySelector('.caret');
   out.insertBefore(span, caret);
+  if (!out.querySelector('.tk[tabindex="0"]')) span.tabIndex = 0;
   out.scrollTop = out.scrollHeight;
   $('stepInfo').textContent = stepInfo(st, S.steps.length - 1);
 }
@@ -217,9 +218,12 @@ function finished() {
 function tokenSpan(st, i) {
   const s = document.createElement('span');
   s.dataset.i = i;
+  s.setAttribute('role', 'button');
+  s.tabIndex = -1;
   if (isEnd(st.t)) { s.className = 'tk end'; s.textContent = 'end'; }
   else { s.className = 'tk ' + tier(st.p) + (st.forced && !st.replay ? ' forced' : ''); s.textContent = st.t; }
   s.title = `${fmtPct(st.p)} chance`;
+  s.setAttribute('aria-label', `${isEnd(st.t) ? 'end' : st.t.trim() || 'space'}, ${fmtPct(st.p)} chance`);
   return s;
 }
 
@@ -239,6 +243,7 @@ function renderOut() {
   }
   S.steps.forEach((st, i) => {
     const s = tokenSpan(st, i);
+    if (i === 0) s.tabIndex = 0;
     if (i === S.sel) s.classList.add('sel');
     out.append(s);
   });
@@ -262,6 +267,7 @@ function renderDecision(st, animated = false, inspect = false) {
   list.innerHTML = '';
   $('strip').querySelectorAll('span').forEach((x) => x.remove());
   $('marker').style.opacity = 0;
+  $('strip').hidden = !st;
   if (!st) {
     list.innerHTML = '<li class="empty">When the model writes, its top choices for each next word appear here with their odds.</li>';
     $('diceText').textContent = '';
@@ -559,6 +565,20 @@ $('out').addEventListener('click', (e) => {
   const t = e.target.closest('.tk');
   if (t) inspect(Number(t.dataset.i));
 });
+// Words are one tab stop: arrows move between them, Enter opens one.
+$('out').addEventListener('keydown', (e) => {
+  const t = e.target.closest('.tk');
+  if (!t) return;
+  const i = Number(t.dataset.i);
+  let j = null;
+  if (e.key === 'ArrowRight') j = i + 1;
+  else if (e.key === 'ArrowLeft') j = i - 1;
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inspect(i); return; }
+  if (j === null) return;
+  const n = $('out').querySelector(`.tk[data-i="${j}"]`);
+  if (n) { e.preventDefault(); t.tabIndex = -1; n.tabIndex = 0; n.focus(); }
+});
+$('out').addEventListener('focusin', (e) => { if (e.target.classList?.contains('tk')) $('out').querySelectorAll('.tk[tabindex="0"]').forEach((x) => x !== e.target && (x.tabIndex = -1)); });
 
 // ---------- start ----------
 setMode('ask');

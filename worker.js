@@ -5,7 +5,7 @@ const LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/t
 const MODEL = 'HuggingFaceTB/SmolLM2-135M-Instruct';
 const REVISION = '12fd25f77366fa6b3b4b768ec3050bf629380bac';
 const POOL = 64;   // candidates kept per step (sorted by score)
-const SHOW = 10;   // candidates sent to the page
+const SHOW = 8;   // candidates sent to the page
 
 let T, tokenizer, model;
 let runId = 0;      // bumps on every new run; older runs stop at their next step

@@ -70,6 +70,7 @@ h2{font-size:24px}
 .tk.s1{background:var(--hi)}
 .tk.s2{background:var(--mid)}
 .tk:hover{box-shadow:0 0 0 2px var(--cobalt2) inset}
+.tk:focus-visible{outline:3px solid var(--sun);outline-offset:1px}
 .tk.sel{box-shadow:0 0 0 2px var(--cobalt2);background:var(--panel)}
 .tk.new{animation:pop .35s ease-out}
 .tk.forced{text-decoration:underline 2px var(--cobalt2);text-underline-offset:4px}
@@ -89,8 +90,8 @@ h2{font-size:24px}
 
 /* brain panel */
 .brain{background:var(--panel);border-radius:18px;padding:18px;position:sticky;top:12px}
-.cands{list-style:none;margin:0;padding:0;display:grid;gap:5px}
-.cand{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) 4.2em;align-items:center;gap:10px;border-radius:9px;padding:4px 6px;transition:background .2s}
+.cands{list-style:none;margin:0;padding:0;display:grid;gap:3px}
+.cand{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) 4.2em;align-items:center;gap:10px;border-radius:9px;padding:3px 6px;transition:background .2s}
 .cand .w{font-family:var(--mono);font-size:14.5px;white-space:pre;overflow:hidden;text-overflow:ellipsis;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 7px}
 .cand .bar{height:14px;border-radius:7px;background:var(--line);overflow:hidden}
 .cand .bar i{display:block;height:100%;width:0;background:var(--cobalt2);border-radius:7px;transition:width .35s ease-out}
