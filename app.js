@@ -53,7 +53,7 @@ function banner(html) {
 }
 
 // ---------- worker ----------
-const worker = new Worker(new URL('./worker.js?v=7', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=8', import.meta.url), { type: 'module' });
 worker.onmessage = (e) => onWorker(e.data);
 worker.onerror = (e) => modelError(e.message || 'The model could not start in this browser.');
 
@@ -105,6 +105,14 @@ function onWorker(m) {
       break;
     case 'step':
       if (m.tag !== S.tag) return;
+      if (S.branchFrom && m.step === S.branchFrom.i) {
+        // Show the odds the visitor chose from. A fresh pass over the same text can differ
+        // slightly, because the 8-bit model quantizes activations over the whole batch.
+        const old = S.branchFrom.st;
+        const c = old.cands.find((x) => x.id === m.id);
+        Object.assign(m, { cands: old.cands, keptMass: old.keptMass, nKept: old.nKept, p: c ? c.p : m.p });
+        S.branchFrom = null;
+      }
       S.queue.push(m);
       animate();
       break;
@@ -133,6 +141,7 @@ function startRun(opts) {
   S.tag++;
   S.queue = [];
   S.sel = null;
+  S.branchFrom = null;
   S.genDone = false;
   S.playing = true;
   syncPlay();
@@ -408,7 +417,9 @@ function inspect(i) {
 function branch(i, id) {
   if (!S.live) { toast('The live model is still loading. Try again in a moment.'); if (!S.loading) loadModel(); return; }
   S.sel = null;
+  const st = S.steps[i];
   startRun({ fromStep: i, forced: [id] });
+  S.branchFrom = { i, st };
   toast('New path: the model continues from your pick.');
 }
 
