@@ -1,19 +1,30 @@
 // LLM Live: page logic. The model lives in worker.js; this file animates what it decides.
 {
 const $ = (id) => document.getElementById(id);
-const VOCAB = 49152;
+const MODELS = {
+  t260k: { name: '260K', size: '1 MB', vocab: 512, stories: true, about: '260 thousand parameters, trained only on simple stories for small children' },
+  t15m: { name: '15M', size: '61 MB', vocab: 32000, stories: true, about: '15 million parameters, trained only on simple stories for small children' },
+  smol: { name: '135M', size: '137 MB', vocab: 49152, stories: false, about: '135 million parameters, a small chat assistant' },
+};
+const SELFTEST = new URLSearchParams(location.search).has('selftest');
+const SELFTEST_TEXT = 'Once upon a time, there was a little girl named Lily. She loved to play outside in the park. One day, she saw a big, red ball. She wanted to play with it, but it was too high.\nLily\'s mom said, "Lily, let\'s go to the park." Lily was sad and didn\'t know what to do. She said, "I want to play with your ball, but I can\'t find it."\nLily was sad and didn\'t know what to do. She said, "I\'m sorry, Lily. I didn\'t know what to do."\nLily didn\'t want to help her mom, so she';
 const SPEEDS = [{ name: 'slow', ms: 1400 }, { name: 'normal', ms: 650 }, { name: 'fast', ms: 220 }, { name: 'instant', ms: 0 }];
 const MAX_NEW = { ask: 110, complete: 60 };
 const SAMPLES = {
   ask: ['Why is the sky blue?', 'Write a haiku about coffee', 'What is the capital of Australia?', 'Name a pet robot', 'Tell me a joke about programmers'],
   complete: ['The capital of France is', 'Once upon a time, a tiny robot', 'The best thing about Mondays is', 'My favorite programming language is'],
+  story: ['Once upon a time, there was a little cat', 'Lily and Ben went to the park', 'The big dragon was sad because', 'Tom found a shiny red ball'],
 };
-const PLACEHOLDER = { ask: 'Ask anything…', complete: 'Start a sentence and let it finish…' };
+const PLACEHOLDER = { ask: 'Ask anything…', complete: 'Start a sentence and let it finish…', story: 'Start a story for small children…' };
 const params = new URLSearchParams(location.search);
 const RECORD = params.has('record');
 if (RECORD) MAX_NEW.ask = MAX_NEW.complete = +params.get('record') || 60;
 
 const S = {
+  model: 'smol',       // selected model
+  runModel: 'smol',    // model that wrote what is on screen
+  ready: {},           // models loaded in the worker
+  loadingSet: {},      // models being loaded
   mode: 'ask',
   prompt: '',          // text of the current run
   settings: { temp: 0.7, topk: 40, topp: 0.95, seed: newSeed() },
@@ -21,7 +32,6 @@ const S = {
   steps: [],           // shown steps
   queue: [],           // steps decided by the model but not shown yet
   tag: 0,              // id of the current run; messages of older runs are dropped
-  live: false, loading: false,
   playing: true, stepOnce: false,
   sel: null,           // index of the step being inspected
   genDone: true, source: 'none',
@@ -32,7 +42,8 @@ const S = {
 function newSeed() { return (Math.random() * 2 ** 31) >>> 0; }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmtPct = (p) => (p >= 0.995 ? '>99%' : p < 0.001 ? '<0.1%' : p < 0.1 ? (p * 100).toFixed(1) + '%' : Math.round(p * 100) + '%');
-const isEnd = (t) => t === '<|im_end|>' || t === '<|endoftext|>';
+const isEnd = (t) => t === '<|im_end|>' || t === '<|endoftext|>' || t === '<s>' || t === '</s>';
+const live = () => !!S.ready[S.model];
 const vis = (t) => (isEnd(t) ? '⏹ end' : t.replace(/ /g, '·').replace(/\n/g, '↵').replace(/\t/g, '⇥') || '∅');
 const quote = (t) => (isEnd(t) ? 'end of answer' : '“' + t.replace(/\n/g, '↵') + '”');
 const tier = (p) => (p < 0.15 ? 's1' : p < 0.5 ? 's2' : 's3');
@@ -53,16 +64,15 @@ function banner(html) {
 }
 
 // ---------- worker ----------
-const worker = new Worker(new URL('./worker.js?v=9', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=10', import.meta.url), { type: 'module' });
 worker.onmessage = (e) => onWorker(e.data);
 worker.onerror = (e) => modelError(e.message || 'The model could not start in this browser.');
 
-function loadModel() {
-  if (S.loading || S.live) return;
-  S.loading = true;
-  $('loadBtn').hidden = true;
-  setModel('Loading…');
-  worker.postMessage({ type: 'load' });
+function loadModel(id = S.model) {
+  if (S.ready[id] || S.loadingSet[id]) return;
+  S.loadingSet[id] = true;
+  if (id === S.model) { $('loadBtn').hidden = true; setModel('Loading…'); $('modelBar').style.width = '0%'; }
+  worker.postMessage({ type: 'load', model: id });
 }
 
 function setModel(text, cls) {
@@ -70,8 +80,15 @@ function setModel(text, cls) {
   $('model').className = 'model' + (cls ? ' ' + cls : '');
 }
 
+function syncModelPill() {
+  const m = MODELS[S.model];
+  if (S.ready[S.model]) setModel(`${m.name} model ready · runs on your device`, 'ready');
+  else if (S.loadingSet[S.model]) setModel(`Loading the ${m.name} model…`);
+  else setModel(`${m.name} model not loaded (${m.size})`);
+  $('loadBtn').hidden = !!(S.ready[S.model] || S.loadingSet[S.model]);
+}
+
 function modelError(text) {
-  S.loading = false;
   setModel('Model failed to load', 'error');
   $('loadBtn').textContent = 'Try again';
   $('loadBtn').hidden = false;
@@ -83,20 +100,25 @@ function esc(s) {
 }
 
 function onWorker(m) {
+  const mine = !m.model || m.model === S.model;
   switch (m.type) {
-    case 'status': setModel(m.text); break;
+    case 'status': if (mine) setModel(m.text); break;
     case 'progress': {
-      const mb = (x) => Math.round(x / 1048576);
+      if (!mine) break;
+      const mb = (x) => (x < 2097152 ? (x / 1048576).toFixed(1) : Math.round(x / 1048576));
       const pct = m.total ? Math.min(100, (m.loaded / m.total) * 100) : 0;
-      setModel(m.total ? `Downloading the model: ${mb(m.loaded)} of ${mb(m.total)} MB` : `Downloading the model: ${mb(m.loaded)} MB`);
+      setModel(m.total ? `Downloading the ${MODELS[S.model].name} model: ${mb(m.loaded)} of ${mb(m.total)} MB` : `Downloading: ${mb(m.loaded)} MB`);
       $('modelBar').style.width = pct + '%';
       break;
     }
     case 'ready':
-      S.live = true; S.loading = false;
-      setModel('Live model ready · runs on your device', 'ready');
+      S.ready[m.model] = true;
+      delete S.loadingSet[m.model];
+      if (!mine) break;
+      syncModelPill();
       $('go').disabled = false;
-      if (S.pending) { const p = S.pending; S.pending = null; if (!p.replay) banner(''); startRun(p); }
+      if (SELFTEST && m.model === 't260k') { runSelftest(); break; }
+      if (S.pending && S.pending.model === m.model) { const p = S.pending; S.pending = null; if (!p.replay) banner(''); startRun(p); }
       else if (S.source === 'demo') banner('The live model is ready. Tap any word to rewrite the answer from there, or ask your own question.');
       break;
     case 'run':
@@ -122,8 +144,12 @@ function onWorker(m) {
       animate();
       break;
     case 'error':
-      if (!S.live) modelError(m.text);
-      else { banner('Something went wrong while generating: ' + esc(m.text)); S.genDone = true; renderCaret(); }
+      if (m.loadFailed) {
+        delete S.loadingSet[m.model];
+        if (mine) modelError(m.text);
+      } else if (m.tag === undefined || m.tag === S.tag) {
+        banner('Something went wrong while generating: ' + esc(m.text)); S.genDone = true; renderCaret();
+      }
       break;
   }
 }
@@ -131,11 +157,11 @@ function onWorker(m) {
 // ---------- runs ----------
 function startRun(opts) {
   const { fromStep = 0, forced = [], stopAfterForced = false, fresh = false, replay = false } = opts;
-  if (!S.live) {
-    S.pending = opts;
-    if (fresh) resetOutput();
-    if (!S.loading) loadModel();
-    if (!opts.replay) banner('Your run starts as soon as the live model has loaded. The first visit downloads it once, then it is cached.');
+  if (!live()) {
+    S.pending = { ...opts, model: S.model };
+    if (fresh) { S.runModel = S.model; resetOutput(); }
+    loadModel();
+    if (!opts.replay) banner(`Your run starts as soon as the ${MODELS[S.model].name} model has loaded. It downloads once (${MODELS[S.model].size}), then it is cached.`);
     return;
   }
   S.tag++;
@@ -145,13 +171,13 @@ function startRun(opts) {
   S.genDone = false;
   S.playing = true;
   syncPlay();
-  if (fresh) resetOutput();
+  if (fresh || S.runModel !== S.model) { S.runModel = S.model; resetOutput(); }
   else if (S.steps.length > fromStep) { S.steps.length = fromStep; renderOut(); }
   S.source = 'live';
   const prefix = S.steps.slice(0, fromStep).map((s) => s.id);
   worker.postMessage({
-    type: 'run', tag: S.tag, mode: S.mode, text: S.prompt, prefix, forced,
-    settings: { ...S.settings }, maxNew: stopAfterForced ? forced.length : Math.max(1, MAX_NEW[S.mode] - fromStep),
+    type: 'run', tag: S.tag, model: S.model, mode: S.mode, text: S.prompt, prefix, forced,
+    settings: { ...S.settings }, maxNew: stopAfterForced ? forced.length : Math.max(1, (opts.maxNew || MAX_NEW[S.mode]) - fromStep),
     stopAfterForced, replay, startStep: fromStep, withPrompt: fresh || !S.promptTokens,
   });
   renderCaret();
@@ -223,6 +249,10 @@ function commit(st) {
 function finished() {
   if (finished.tag === S.tag) return;
   finished.tag = S.tag;
+  if (SELFTEST && S.selftestTag === S.tag) {
+    const text = S.steps.map((x) => x.t).join('').replace(/^ /, '');
+    banner(text === SELFTEST_TEXT ? 'SELFTEST PASS: 200 tokens match llama2.c' : 'SELFTEST FAIL: ' + esc(text.slice(0, 300)));
+  }
   const last = S.steps[S.steps.length - 1];
   if (last?.replay) banner('That is the whole shared answer. Tap any word to see what else the model could have said there, and rewrite it from that point.');
   if (RECORD && S.source === 'live') showRecording();
@@ -273,7 +303,7 @@ function renderCaret() {
 }
 
 function stepInfo(st, i) {
-  return `word ${i + 1} · ${VOCAB.toLocaleString('en')} options scored · ${st.nKept} left after cuts`;
+  return `word ${i + 1} · ${MODELS[S.runModel].vocab.toLocaleString('en')} options scored · ${st.nKept} left after cuts`;
 }
 
 function renderDecision(st, animated = false, inspect = false) {
@@ -394,7 +424,7 @@ function renderPromptTokens(tokens, ids) {
   box.innerHTML = '';
   tokens.forEach((t, i) => {
     const s = document.createElement('span');
-    s.textContent = vis(t);
+    s.textContent = t === '<s>' ? '<s>' : vis(t);
     const n = document.createElement('small');
     n.textContent = ids ? ids[i] : '';
     s.append(n);
@@ -413,11 +443,12 @@ function inspect(i) {
   $('out').querySelector(`.tk[data-i="${i}"]`)?.classList.add('sel');
   renderDecision(S.steps[i], false, true);
   renderCaret();
-  if (!S.live) toast('Rewriting works once the live model has loaded.');
+  if (!S.ready[S.runModel]) toast('Rewriting works once the live model has loaded.');
 }
 
 function branch(i, id) {
-  if (!S.live) { toast('The live model is still loading. Try again in a moment.'); if (!S.loading) loadModel(); return; }
+  if (S.runModel !== S.model) { toast('This answer came from another model. Ask again to rewrite it with this one.'); return; }
+  if (!live()) { toast('The live model is still loading. Try again in a moment.'); loadModel(); return; }
   S.sel = null;
   const st = S.steps[i];
   startRun({ fromStep: i, forced: [id] });
@@ -444,7 +475,7 @@ function b64d(s) {
 
 async function share() {
   if (!S.steps.length) { toast('Let it write something first.'); return; }
-  const data = { m: S.mode, q: S.prompt, t: S.settings.temp, k: S.settings.topk, p: S.settings.topp, s: S.settings.seed, g: S.steps.map((s) => s.id.toString(36)).join('.') };
+  const data = { md: S.runModel, m: S.mode, q: S.prompt, t: S.settings.temp, k: S.settings.topk, p: S.settings.topp, s: S.settings.seed, g: S.steps.map((s) => s.id.toString(36)).join('.') };
   const url = location.origin + location.pathname + '#r=' + b64e(JSON.stringify(data));
   const text = 'Watch a tiny AI pick every word of this answer, and see what else it almost said:';
   try {
@@ -459,10 +490,11 @@ function readShared() {
   if (!m) return null;
   try {
     const d = JSON.parse(b64d(m[1]));
-    const ids = String(d.g || '').split('.').filter(Boolean).map((x) => parseInt(x, 36)).filter((x) => Number.isFinite(x) && x >= 0 && x < VOCAB);
+    const model = MODELS[d.md] ? d.md : 'smol';
+    const ids = String(d.g || '').split('.').filter(Boolean).map((x) => parseInt(x, 36)).filter((x) => Number.isFinite(x) && x >= 0 && x < MODELS[model].vocab);
     if (typeof d.q !== 'string' || !d.q || !ids.length) return null;
     return {
-      mode: d.m === 'complete' ? 'complete' : 'ask', prompt: d.q.slice(0, 400), ids: ids.slice(0, 400),
+      model, mode: d.m === 'complete' || MODELS[model].stories ? 'complete' : 'ask', prompt: d.q.slice(0, 400), ids: ids.slice(0, 400),
       settings: { temp: clamp(+d.t, 0, 2, 0.7), topk: Math.round(clamp(+d.k, 1, 50, 40)), topp: clamp(+d.p, 0.1, 1, 0.95), seed: (+d.s >>> 0) || newSeed() },
     };
   } catch { return null; }
@@ -471,6 +503,7 @@ const clamp = (v, lo, hi, def) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo
 
 // ---------- demo replay (plays at once, before the model has loaded) ----------
 async function playDemo() {
+  if (S.model !== 'smol') return false;
   let d;
   try {
     const r = await fetch('demo.json');
@@ -483,12 +516,13 @@ async function playDemo() {
   S.settings = { ...d.st };
   syncKnobs();
   S.tag++;
+  S.runModel = 'smol';
   resetOutput();
   if (d.pt) { S.promptIds = d.pi; renderPromptTokens(d.pt, d.pi); }
   S.source = 'demo';
   S.genDone = true;
   S.queue = unpackDemo(d).map((s) => ({ ...s, tag: S.tag }));
-  if (!S.live) banner('A replay recorded from this same model is playing while the live model loads. Then you can ask your own questions.');
+  if (!live()) banner('A replay recorded from this same model is playing while the live model loads. Then you can ask your own questions.');
   animate();
   return true;
 }
@@ -505,7 +539,7 @@ function showRecording() {
     const c = st.cands.slice(0, 6).flatMap((x) => { dict[x.id] = x.t; return [x.id, r(x.p), x.k]; });
     return [st.id, r(st.p), st.draw == null ? null : +st.draw.toFixed(3), r(st.keptMass), st.nKept, c];
   });
-  const data = { m: S.mode, q: S.prompt, st: S.settings, pt: S.promptTokens, pi: S.promptIds, d: dict, s };
+  const data = { md: S.runModel, m: S.mode, q: S.prompt, st: S.settings, pt: S.promptTokens, pi: S.promptIds, d: dict, s };
   const ta = document.createElement('textarea');
   ta.id = 'recording';
   ta.rows = 6;
@@ -523,15 +557,70 @@ function unpackDemo(d) {
   });
 }
 
+// ---------- model size ----------
+function renderSizes() {
+  const box = $('sizes');
+  box.innerHTML = '';
+  for (const [id, m] of Object.entries(MODELS)) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'size';
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', id === S.model);
+    b.title = m.about;
+    b.innerHTML = `<b></b><small></small>`;
+    b.querySelector('b').textContent = m.name;
+    b.querySelector('small').textContent = m.size;
+    b.onclick = () => chooseModel(id, true);
+    box.append(b);
+  }
+  $('sizeNote').textContent = MODELS[S.model].about + '.';
+}
+
+function chooseModel(id, rerun) {
+  if (id === S.model) return;
+  const wasStoryless = !MODELS[S.model].stories;
+  const oldMode = S.mode;
+  S.model = id;
+  worker.postMessage({ type: 'stop' });
+  renderSizes();
+  setMode(MODELS[id].stories ? 'complete' : S.mode);
+  syncModelPill();
+  loadModel(id);
+  if (!rerun) return;
+  // Same text, new brain: run the current prompt again so the answers can be compared.
+  let text = $('prompt').value.trim();
+  if (MODELS[id].stories && (oldMode === 'ask' || !text) && wasStoryless) text = SAMPLES.story[0];
+  if (!MODELS[id].stories && !text) text = SAMPLES.ask[0];
+  if (text) go(text);
+}
+
+function runSelftest() {
+  // Greedy 200 tokens from an empty prompt must match llama2.c's own test (test_all.py).
+  S.prompt = '';
+  S.settings = { ...S.settings, temp: 0 };
+  syncKnobs();
+  S.tag++;
+  S.runModel = S.model;
+  resetOutput();
+  S.selftestTag = S.tag + 1;
+  startRun({ fresh: false, maxNew: 200 });
+}
+
 // ---------- controls ----------
 function setMode(mode) {
+  if (MODELS[S.model].stories) mode = 'complete';
   S.mode = mode;
+  const kind = MODELS[S.model].stories ? 'story' : mode;
   $('modeAsk').setAttribute('aria-selected', mode === 'ask');
   $('modeComplete').setAttribute('aria-selected', mode === 'complete');
-  $('prompt').placeholder = PLACEHOLDER[mode];
+  $('modeAsk').disabled = MODELS[S.model].stories;
+  $('modeAsk').title = MODELS[S.model].stories ? 'The tiny models can only continue stories' : '';
+  $('modeComplete').textContent = MODELS[S.model].stories ? 'Start a story' : 'Finish my sentence';
+  $('prompt').placeholder = PLACEHOLDER[kind];
   const box = $('samples');
   box.innerHTML = '';
-  for (const s of SAMPLES[mode]) {
+  for (const s of SAMPLES[kind]) {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = s;
@@ -557,7 +646,7 @@ function onKnob() {
   clearTimeout(knobTimer);
   knobTimer = setTimeout(() => {
     // New odds apply to everything the model has not shown yet.
-    if (!S.live || !S.prompt || S.source !== 'live') return;
+    if (!live() || !S.prompt || S.source !== 'live' || S.runModel !== S.model) return;
     const last = S.steps[S.steps.length - 1];
     if (S.genDone && !S.queue.length && last && isEnd(last.t)) return;
     startRun({ fromStep: S.steps.length });
@@ -592,7 +681,7 @@ $('reroll').onclick = () => {
   startRun({ fresh: false, fromStep: 0 });
 };
 $('share').onclick = share;
-$('loadBtn').onclick = loadModel;
+$('loadBtn').onclick = () => loadModel();
 $('out').addEventListener('click', (e) => {
   const t = e.target.closest('.tk');
   if (t) inspect(Number(t.dataset.i));
@@ -613,33 +702,36 @@ $('out').addEventListener('keydown', (e) => {
 $('out').addEventListener('focusin', (e) => { if (e.target.classList?.contains('tk')) $('out').querySelectorAll('.tk[tabindex="0"]').forEach((x) => x !== e.target && (x.tabIndex = -1)); });
 
 // ---------- start ----------
-setMode('ask');
+const conn = navigator.connection;
+const metered = conn && (conn.saveData || conn.type === 'cellular');
+const shared = readShared();
+if (SELFTEST) S.model = 't260k';
+else if (shared) S.model = shared.model;
+else if (metered) S.model = 't260k';
+renderSizes();
+setMode(MODELS[S.model].stories ? 'complete' : 'ask');
 syncKnobs();
 renderOut();
 renderDecision(null);
+syncModelPill();
+if (!metered || S.model !== 'smol') loadModel();
 
-const conn = navigator.connection;
-const metered = conn && (conn.saveData || conn.type === 'cellular');
-if (metered) {
-  setModel('Live model not loaded (137 MB)');
-  $('loadBtn').hidden = false;
-  $('loadBtn').textContent = 'Load it';
-} else {
-  loadModel();
-}
-
-const shared = readShared();
-if (shared) {
+if (SELFTEST) {
+  // runs on 'ready'
+} else if (shared) {
   setMode(shared.mode);
   $('prompt').value = shared.prompt;
   S.prompt = shared.prompt;
   S.settings = shared.settings;
   syncKnobs();
+  S.runModel = S.model;
   resetOutput();
   banner('Someone shared this answer with you. It replays word by word once the model has loaded. Tap any word to see what else it could have said.');
   startRun({ fresh: true, forced: shared.ids, stopAfterForced: true, replay: true });
 } else if (RECORD) {
   $('prompt').value = SAMPLES.ask[0];
+} else if (S.model !== 'smol') {
+  go(SAMPLES.story[0]);
 } else {
   playDemo().then((ok) => {
     if (!ok) { $('prompt').value = SAMPLES.ask[0]; }

@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <header class="hero">
@@ -31,6 +31,11 @@
     <p class="lede">A real language model runs right in your browser. Watch it weigh thousands of possible next words, roll the dice and pick one. Tap any word to see what else it could have said.</p>
 
     <form id="form" class="ask" autocomplete="off">
+      <div class="brainsize">
+        <span class="bl">Brain size</span>
+        <div id="sizes" class="sizes" role="radiogroup" aria-label="Model size"></div>
+        <span id="sizeNote" class="small muted"></span>
+      </div>
       <div class="modes" role="tablist" aria-label="Mode">
         <button type="button" role="tab" id="modeAsk" class="mode" aria-selected="true">Ask a question</button>
         <button type="button" role="tab" id="modeComplete" class="mode" aria-selected="false">Finish my sentence</button>
@@ -107,15 +112,20 @@
   <div class="wrap">
     <h2>What you are looking at</h2>
     <div class="cols">
-      <div><h3>It only ever guesses one token</h3><p>The model has no plan for the sentence. At every step it scores all 49,152 tokens it knows, turns the scores into odds and keeps one. Then it does it all again with that token added.</p></div>
+      <div><h3>It only ever guesses one token</h3><p>The model has no plan for the sentence. At every step it scores every token it knows (49,152 for the 135M model, only 512 for the tiniest), turns the scores into odds and keeps one. Then it does it all again with that token added.</p></div>
       <div><h3>The dice are real</h3><p>It does not always take the top answer. A random number picks a token in proportion to its odds, which is why the same question can get different answers. Temperature 0 turns the dice off.</p></div>
       <div><h3>Temperature, top-k, top-p</h3><p>Temperature flattens or sharpens the odds. Top-k keeps only the k best tokens, and top-p keeps the smallest group whose odds add up to p. Greyed rows were cut before the roll.</p></div>
     </div>
-    <p class="foot">The model is <a href="https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct">SmolLM2-135M-Instruct</a> (Apache 2.0) by Hugging Face, running with <a href="https://github.com/huggingface/transformers.js">Transformers.js</a> and ONNX Runtime WebAssembly. It is tiny, so it gets facts wrong with full confidence, which is part of the lesson. The model is downloaded once (about 137 MB) and cached. What you type never leaves your device. <a href="https://github.com/perevozchiko/llmlive">Source on GitHub</a>.</p>
+    <div class="cols sizes3">
+      <div><h3>260K · 1 MB</h3><p>Smaller than a photo. It learned English from simple stories for small children and mostly writes about Lily, Ben and a big red ball. Watch how unsure it is.</p></div>
+      <div><h3>15M · 61 MB</h3><p>Sixty times bigger and already tells a coherent little story. Same kind of training text, much more confident odds.</p></div>
+      <div><h3>135M · 137 MB</h3><p>A small chat assistant. It answers questions, but it is still tiny next to the models you use every day, so it gets facts wrong with full confidence.</p></div>
+    </div>
+    <p class="foot">The 135M model is <a href="https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct">SmolLM2-135M-Instruct</a> (Apache 2.0) by Hugging Face, running with <a href="https://github.com/huggingface/transformers.js">Transformers.js</a> and ONNX Runtime WebAssembly. The 260K and 15M models are <a href="https://huggingface.co/karpathy/tinyllamas">tinyllamas</a> by Andrej Karpathy (MIT), trained on the TinyStories data set; they run on this site's own inference engine, about 13 KB of C++ compiled to WebAssembly with SIMD. Each model downloads once and is cached. What you type never leaves your device. <a href="https://github.com/perevozchiko/llmlive">Source on GitHub</a>.</p>
   </div>
 </section>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=9"></script>
+<script type="module" src="app.js?v=10"></script>
 </body>
 </html>
